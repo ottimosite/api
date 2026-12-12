@@ -1,8 +1,8 @@
 # @ottimo/api
 
-Private server-side package for Ottimo: Netlify Functions plus the services they call. This repo owns authentication/session lifecycle, billing and subscriptions, audit orchestration, AI explanations, share links, admin checks and contact messages. It does **not** own scoring or collection logic — those live in `@ottimo/engine` — and it does **not** own UI or page layout — those live in `@ottimo/components`.
+Public server-side package for Ottimo: Netlify Functions plus the services they call. This repo owns authentication/session lifecycle, billing and subscriptions, audit orchestration, AI explanations, share links, admin checks and contact messages. It does **not** own scoring or collection logic — those live in `@ottimo/engine` — and it does **not** own UI or page layout — those live in `@ottimo/components`.
 
-The package is deliberately private. It is assembled into the single Netlify site together with the public app, so cookies, session cookies and `/s/<token>` share links keep working across the app and API.
+The package is public. It is assembled into the single Netlify site together with the app, so cookies, session cookies and `/s/<token>` share links keep working across the app and API.
 
 ## Layout
 
@@ -93,14 +93,19 @@ Netlify build bundles the functions directly.
 
 The suite covers function contracts (status codes, cookies, rate limits, caps, stale jobs, webhook signature handling, plan caps), service persistence and auth. The API suite is green at this commit: 50 files / 414 tests, including the 33-test security subset.
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, Supabase/pgTAP workflow and pull-request rules. This repository is MIT licensed; see [LICENSE](LICENSE).
+
 ## Deployment
 
-This repo is private and is deployed as part of the Ottimo Netlify site,
+This repo is public and is deployed as part of the Ottimo Netlify site,
 alongside the app build. The app's `prebuild` clones this repo at `api-rev.txt`,
 installs dependencies and bundles its functions; this repo is not published to a
 registry and has no separate Netlify site. Builds consume the pinned
 `@ottimo/engine` and `@ottimo/contracts` commits; one site preserves the existing
-auth cookie and share-link behaviour.
+auth cookie and share-link behaviour. Because the repo is public, cloning needs
+no token; set `API_REPO_TOKEN` only if you restrict it to private again.
 
 Set the environment variables above in the Netlify site (production only; branch
 deploys/previews are off). The API's own `netlify.toml` declares the function
