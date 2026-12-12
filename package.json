@@ -10,7 +10,7 @@
     "build": "npm run typecheck",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "test:security": "vitest run src/services/persistence.test.ts src/services/supabase-auth.test.ts src/services/supabase-email-auth.test.ts tests/functions/auth-*.test.mts"
+    "test:security": "vitest run src/services/persistence.test.ts src/services/supabase-auth.test.ts src/services/supabase-email-auth.test.ts tests/functions/auth-callback.test.mts tests/functions/auth-callback-lifecycle.test.mts tests/functions/auth-resend.test.mts tests/functions/auth-session.test.mts tests/functions/auth-signout.test.mts tests/functions/auth-start.test.mts tests/functions/auth-verify.test.mts"
   },
   "dependencies": {
     "@ottimo/contracts": "file:../contracts",
