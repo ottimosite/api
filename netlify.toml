@@ -1,0 +1,10 @@
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
+  external_node_modules = ["playwright", "@sparticuz/chromium"]
+
+[functions."audit-site-background"]
+  # The audit worker runs on the Netlify free plan's 1024 MB default:
+  # configuring function memory needs a Pro plan or higher. Keep the worker
+  # light enough for that limit; see site-audit-runner.ts.
+  timeout = 300

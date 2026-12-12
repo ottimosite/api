@@ -1,0 +1,28 @@
+{
+  "name": "@ottimo/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "build": "npm run typecheck",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:security": "vitest run src/services/persistence.test.ts src/services/supabase-auth.test.ts src/services/supabase-email-auth.test.ts tests/functions/auth-*.test.mts"
+  },
+  "dependencies": {
+    "@ottimo/contracts": "file:../contracts",
+    "@ottimo/engine": "file:../engine",
+    "@sparticuz/chromium": "^149.0.0",
+    "playwright": "1.63.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.6",
+    "eslint": "^9.35.0",
+    "jsdom": "^26.1.0",
+    "typescript": "^5.9.2",
+    "vitest": "^5.0.1"
+  }
+}

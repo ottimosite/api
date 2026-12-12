@@ -1,0 +1,8 @@
+<html>
+  <body>
+    <h2>Your sign-in link</h2>
+    <p>Follow this link to sign in to your Ottimo workspace:</p>
+    <p><a href="{{ .SiteURL }}/.netlify/functions/auth-verify?token_hash={{ .TokenHash }}&type=magiclink">Sign in to Ottimo</a></p>
+    <p>This link lasts one hour and can only be used once. If you didn't request this, you can ignore this email.</p>
+  </body>
+</html>

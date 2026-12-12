@@ -1,0 +1,25 @@
+# Ottimo local Supabase configuration.
+# The hosted project is linked locally with:
+#   npx supabase link --project-ref syeipxngeyvyynezsvxc
+project_id = "syeipxngeyvyynezsvxc"
+
+# Local Auth: the app runs at http://127.0.0.1:5173 (Vite) with the
+# functions proxied to :9999, so emailed links must point at the app, not
+# at GoTrue's default http://localhost:3000/auth/v1/verify (nothing runs
+# there — the token would be consumed without ever reaching auth-verify).
+[auth]
+site_url = "http://127.0.0.1:5173"
+additional_redirect_urls = [
+  "http://127.0.0.1:5173/.netlify/functions/auth-verify",
+  "http://127.0.0.1:5173/app/**",
+  "http://127.0.0.1:5173/**",
+]
+
+# Local magic-link template: mirrors the production template — the link goes
+# straight to the app's auth-verify function, which redirects to
+# /auth/confirm, where the token is only spent when the user submits the
+# sign-in form. After editing this file or config.toml, restart the stack
+# (npx supabase stop && npx supabase db start) for Auth to pick it up.
+[auth.email.template.magic_link]
+subject = "Your sign-in link"
+content_path = "./supabase/templates/magic_link.html"
