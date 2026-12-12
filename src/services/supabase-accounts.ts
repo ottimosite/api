@@ -40,11 +40,17 @@ interface WebsiteRow {
   workspace_id: string
 }
 
-interface AuditRow {
-  id: string
-  workspace_id: string
+interface TenantAuditStateRow {
+  tenant_id: string
+  value: {
+    tenantId?: unknown
+    data?: Array<{ createdAt?: unknown; partial?: unknown }>
+  } | null
+}
+
+interface LatestAudit {
   status: string
-  created_at: string
+  createdAt: string
 }
 
 function restHeaders(secretKey: string): Record<string, string> {
@@ -94,13 +100,26 @@ export class SupabaseAccountRepository implements AccountRepository {
     }> }
     const users = usersPayload.users ?? []
 
-    const [roleRows, membershipRows, workspaceRows, websiteRows, auditRows] = await Promise.all([
+    const [roleRows, membershipRows, workspaceRows, websiteRows] = await Promise.all([
           this.getJson<AccountRow[]>('/rest/v1/account_roles', '?select=user_id,role&limit=1000'),
           this.getJson<Array<{ user_id: string; workspace_id: string }>>('/rest/v1/workspace_members', '?select=user_id,workspace_id&limit=1000'),
           this.getJson<WorkspaceRow[]>('/rest/v1/workspaces', '?select=id,name,created_at&limit=1000'),
           this.getJson<WebsiteRow[]>('/rest/v1/websites', '?select=id,workspace_id&limit=1000'),
-          this.getJson<AuditRow[]>('/rest/v1/audits', '?select=id,workspace_id,status,created_at&order=created_at.desc&limit=1000'),
         ])
+
+    // Saved audits live in the tenant_state envelope at
+    // tenant/<workspaceId>/audits (see TenantRepository.saveAudit); the
+    // relational public.audits table is never written, so reading it here
+    // left the admin latest-audit column permanently empty. Derive the
+    // latest saved audit per workspace from the envelope instead. A saved
+    // audit is a completed run; `partial` is the only status distinction
+    // the stored record carries.
+    const auditStateRows = workspaceRows.length
+      ? await this.getJson<TenantAuditStateRow[]>(
+          '/rest/v1/tenant_state',
+          `?select=tenant_id,value&tenant_id=in.(${workspaceRows.map(row => row.id).join(',')})&storage_key=like.tenant/*/audits&limit=1000`,
+        )
+      : []
 
     const roles = new Map(roleRows.map(row => [row.user_id, row.role]))
     const workspacesById = new Map(workspaceRows.map(row => [row.id, row]))
@@ -108,9 +127,21 @@ export class SupabaseAccountRepository implements AccountRepository {
     for (const website of websiteRows) {
       websitesByWorkspace.set(website.workspace_id, (websitesByWorkspace.get(website.workspace_id) ?? 0) + 1)
     }
-    const latestAuditByWorkspace = new Map<string, AuditRow>()
-    for (const audit of auditRows) {
-      if (!latestAuditByWorkspace.has(audit.workspace_id)) latestAuditByWorkspace.set(audit.workspace_id, audit)
+    const latestAuditByWorkspace = new Map<string, LatestAudit>()
+    for (const row of auditStateRows) {
+      // Same tenant check TenantRepository applies to envelope reads: a
+      // mismatched envelope is not this workspace's data.
+      if (!row.value || row.value.tenantId !== row.tenant_id || !Array.isArray(row.value.data)) continue
+      for (const audit of row.value.data) {
+        if (typeof audit?.createdAt !== 'string' || !Number.isFinite(new Date(audit.createdAt).getTime())) continue
+        const current = latestAuditByWorkspace.get(row.tenant_id)
+        if (!current || audit.createdAt > current.createdAt) {
+          latestAuditByWorkspace.set(row.tenant_id, {
+            status: audit.partial === true ? 'partial' : 'complete',
+            createdAt: audit.createdAt,
+          })
+        }
+      }
     }
 
     const workspaceIdsByUser = new Map<string, string[]>()
@@ -136,7 +167,7 @@ export class SupabaseAccountRepository implements AccountRepository {
         workspaceName: workspace?.name ?? null,
         workspaceCount: workspaceIds.length,
         websiteCount: workspace ? websitesByWorkspace.get(workspace.id) ?? 0 : 0,
-        latestAudit: latestAudit ? { status: latestAudit.status, createdAt: latestAudit.created_at } : null,
+        latestAudit: latestAudit ? { status: latestAudit.status, createdAt: latestAudit.createdAt } : null,
       }
     })
 

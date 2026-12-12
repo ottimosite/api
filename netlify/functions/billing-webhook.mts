@@ -90,6 +90,16 @@ function isStaleEvent(previous: BillingRecord, event: StripeEvent): boolean {
  *   incomplete_expired) drops the workspace back to free.
  * - customer.subscription.deleted — the workspace goes back to free.
  *
+ * Subscription identity guard (Paladin, external review 2026-12-11):
+ * updated/deleted events act only on the subscription stored on the
+ * workspace. Two checkout sessions can race; adopting the newer paid
+ * subscription must not let the older one's later deletion (or active
+ * update) overwrite it. checkout.session.completed is the only adoption
+ * path — an event for a subscription the workspace never adopted, or
+ * with no stored subscription id, is logged and acknowledged, never
+ * applied. Duplicate billing from a racing checkout is a product call
+ * (cancel/refund is not implemented here).
+ *
  * No Stripe account exists yet (Adrian, 2026-12-09): until
  * STRIPE_WEBHOOK_SECRET is set in Netlify this answers 503, and Stripe
  * retries the delivery. The endpoint URL to register in the Stripe
@@ -171,6 +181,13 @@ export default async (request: Request) => {
       }
       const previous = await getWorkspacePlan(adapter, tenantId)
       if (isStaleEvent(previous, event)) return json(200, { received: true })
+      if (!previous.stripeSubscriptionId || previous.stripeSubscriptionId !== subscription.id) {
+        console.log(
+          `[billing-webhook] ignoring ${event.type} for ${subscription.id}: ` +
+          `not the workspace's adopted subscription (${previous.stripeSubscriptionId ?? 'none stored'})`,
+        )
+        return json(200, { received: true })
+      }
       const plan = planFromSubscription(subscription, prices)
       if (event.type === 'customer.subscription.deleted' || !subscriptionIsActive(subscription.status)) {
         // The subscription is over: back to free, keeping the Stripe ids
