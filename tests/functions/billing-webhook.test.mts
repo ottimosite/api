@@ -305,6 +305,83 @@ describe('billing-webhook function', () => {
     expect(readBilling()).toMatchObject({ plan: 'free', status: 'canceled' })
   })
 
+  it('racing checkouts: deleting the older subscription does not wipe the adopted newer plan', async () => {
+    stubEnv()
+    mockStripeFetch(200, { id: 'sub_newer', status: 'active' })
+    const nowSeconds = Math.floor(Date.now() / 1000)
+    // The newer paid checkout is adopted first.
+    const checkoutPayload = JSON.stringify({
+      id: 'evt_checkout_newer',
+      type: 'checkout.session.completed',
+      created: 1790000000,
+      data: {
+        object: {
+          id: 'cs_newer',
+          customer: 'cus_test',
+          subscription: 'sub_newer',
+          mode: 'subscription',
+          payment_status: 'paid',
+          metadata: { tenant_id: 'workspace-1', plan: 'improve' },
+        },
+      },
+    })
+    expect((await handler(webhookRequest(checkoutPayload, sign(checkoutPayload, nowSeconds)))).status).toBe(200)
+    expect(readBilling()).toMatchObject({ plan: 'improve', stripeSubscriptionId: 'sub_newer' })
+
+    // The older racing subscription is then deleted: plan stays paid.
+    const deletedPayload = JSON.stringify({
+      id: 'evt_deleted_older',
+      type: 'customer.subscription.deleted',
+      created: 1790001000,
+      data: { object: subscriptionResponse({ id: 'sub_older', status: 'canceled' }) },
+    })
+    expect((await handler(webhookRequest(deletedPayload, sign(deletedPayload, nowSeconds)))).status).toBe(200)
+    expect(readBilling()).toMatchObject({ plan: 'improve', stripeSubscriptionId: 'sub_newer', status: 'active' })
+  })
+
+  it('ignores an active update for a subscription the workspace never adopted', async () => {
+    stubEnv()
+    mockStripeFetch()
+    seedBilling({
+      plan: 'partner',
+      stripeCustomerId: 'cus_test',
+      stripeSubscriptionId: 'sub_adopted',
+      status: 'active',
+      updatedAt: '2026-12-09T14:00:00.000Z',
+    })
+    const nowSeconds = Math.floor(Date.now() / 1000)
+    const payload = JSON.stringify({
+      id: 'evt_updated_older',
+      type: 'customer.subscription.updated',
+      created: 1790001000,
+      data: { object: subscriptionResponse({ id: 'sub_older', status: 'active' }) },
+    })
+    const response = await handler(webhookRequest(payload, sign(payload, nowSeconds)))
+    expect(response.status).toBe(200)
+    expect(readBilling()).toMatchObject({ plan: 'partner', stripeSubscriptionId: 'sub_adopted', status: 'active' })
+  })
+
+  it('ignores deleted/inactive events when no subscription id is stored', async () => {
+    stubEnv()
+    mockStripeFetch()
+    seedBilling({
+      plan: 'free',
+      status: 'canceled',
+      updatedAt: '2026-12-09T14:00:00.000Z',
+    })
+    const nowSeconds = Math.floor(Date.now() / 1000)
+    const payload = JSON.stringify({
+      id: 'evt_deleted_unadopted',
+      type: 'customer.subscription.deleted',
+      created: 1790001000,
+      data: { object: subscriptionResponse({ id: 'sub_unadopted', status: 'canceled' }) },
+    })
+    const response = await handler(webhookRequest(payload, sign(payload, nowSeconds)))
+    expect(response.status).toBe(200)
+    expect(readBilling()).toMatchObject({ plan: 'free', status: 'canceled' })
+    expect(readBilling()).not.toHaveProperty('stripeSubscriptionId')
+  })
+
   it('acknowledges unhandled event types without touching the record', async () => {
     stubEnv()
     const fetchMock = mockStripeFetch()

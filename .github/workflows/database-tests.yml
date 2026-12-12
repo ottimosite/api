@@ -5,15 +5,24 @@ on:
     paths:
       - "supabase/**"
       - ".github/workflows/database-tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "supabase/**"
+      - ".github/workflows/database-tests.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: database-tests-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   database:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -21,7 +30,13 @@ jobs:
         uses: supabase/setup-cli@v1
         with:
           version: 2.117.0
+      # db reset requires the local stack to be running, and rebuilds the
+      # database from supabase/migrations so the pgTAP contracts always
+      # exercise the schema in this repository.
       - name: Start local Supabase
-        run: supabase db start
-      - name: Run database tests
+        run: supabase start
+
+      - name: Reset local database from migrations
+        run: supabase db reset
+      - name: Run pgTAP tests
         run: supabase test db

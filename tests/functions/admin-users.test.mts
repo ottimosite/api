@@ -68,11 +68,18 @@ function stubSupabase(options: StubOptions = {}) {
     if (url.includes('/rest/v1/websites')) {
       return Response.json([{ id: 'site-1', workspace_id: 'ws-1' }])
     }
-    if (url.includes('/rest/v1/audits')) {
-      return Response.json([
-        { id: 'audit-1', workspace_id: 'ws-1', status: 'passed', created_at: '2026-02-01T00:00:00Z' },
-      ])
-    }
+    if (url.includes('/rest/v1/tenant_state')) {
+          // Saved audits live in the tenant_state envelope, not public.audits.
+          return Response.json([
+            {
+              tenant_id: 'ws-1',
+              value: {
+                tenantId: 'ws-1',
+                data: [{ id: 'audit-1', createdAt: '2026-02-01T00:00:00Z' }],
+              },
+            },
+          ])
+        }
     if (url.includes('/rest/v1/rpc/set_account_role')) {
       if (rpcStatus >= 400) return Response.json({ message: rpcMessage }, { status: rpcStatus })
       return Response.json(role)
@@ -139,7 +146,7 @@ describe('admin-users function', () => {
       role: 'admin',
       workspaceName: 'Admin workspace',
       websiteCount: 1,
-      latestAudit: { status: 'passed', createdAt: '2026-02-01T00:00:00Z' },
+      latestAudit: { status: 'complete', createdAt: '2026-02-01T00:00:00Z' },
     })
     expect(payload.users[1]).toMatchObject({ userId: CLIENT_ID, role: 'client' })
   })
