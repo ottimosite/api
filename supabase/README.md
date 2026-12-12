@@ -2,7 +2,9 @@
 
 Ottimo uses Supabase Auth and PostgreSQL for application identity, workspace and audit data.
 
-For the complete local-development workflow, see [docs/local-supabase-development.md](../docs/local-supabase-development.md).
+For the complete local-development workflow, see the Ottimo app's
+[local development documentation](../../../ottimo/docs/local-development.md) and
+the API [README.md](../README.md).
 
 ## Repository structure
 
@@ -27,12 +29,15 @@ From the repository root:
 
 ```bash
 npm install
-npx supabase db start
-npx supabase db reset
-npx supabase test db
+npx supabase start       # full local stack; db start only starts Postgres
+npx supabase db reset    # rebuild local database from migrations
+npx supabase test db     # pgTAP contracts
+npx supabase status      # service URLs and keys
 ```
 
-Use `npx supabase status` to inspect local service URLs and keys.
+From the Ottimo app, the same stack is started with `npm run supabase -- start`
+and tested with `npm run test:db`; that wrapper passes `--workdir` to this API
+checkout so there is only one schema.
 
 ## Local development
 

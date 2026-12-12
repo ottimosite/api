@@ -22,19 +22,45 @@ Rules that keep this package honest:
 - Credentials and endpoints come from environment variables only. No keys, tokens or webhook secrets are committed.
 - Secrets are server-only. The browser only ever sees the Supabase publishable key and the app's own session cookie.
 
-## Local setup
+## Local development
 
-Requires Node 24.x (the engines field is `>=24 <25`).
+This repo has no frontend and no standalone app server. It is developed either:
+
+- through the Ottimo app: from `ottimo`, run `npm run dev`; the app assembles
+  the functions in this repo into `.netlify/functions` and proxies them; or
+- directly with the Netlify CLI in this repo, when you only need to exercise
+  functions and have Supabase/environment configured.
+
+Requires Node 24 (`>=24 <25`) and npm. Keep this checkout as `ottimo-split/api`
+with `contracts` and `engine` as siblings, because its `file:` dependencies
+point at `../contracts` and `../engine`.
 
 ```bash
 npm install
+npm run typecheck
+npm test
 ```
 
-Copy `.env.example` to `.env` and fill in values. For tests you do not need a live Supabase or Stripe account: the suite injects an in-memory repository and mocks external HTTP, so it runs offline.
+The suite injects an in-memory repository and mocks external HTTP, so it runs
+without live Supabase or Stripe credentials. For local Supabase work, start the
+shared stack from the app (`npm run supabase -- start`) or from this repo with
+the Supabase CLI, apply the migrations, and point `SUPABASE_URL`/keys at it.
+`npm run test:db` from the app runs the pgTAP contracts; from this repo,
+`npx supabase test db` runs the same contracts against the local stack.
 
-To run against the real backend, start a local Supabase stack, apply the migrations, and point the variables at it. Netlify Functions are plain ESM functions; `netlify dev` (installed with the Netlify CLI) can serve them locally, and the app's dev server can call them through the `/api` proxy or a separate API origin configured in the app.
+Copy `.env.example` to `.env` when running functions outside the app. For
+local development, the app's `.env` written by `npm run setup:local` is the
+easiest source of Supabase/worker values; the API also needs `URL` set to the
+public site origin for share links. Never commit `.env`.
 
-## Environment variables
+Functions are thin adapters. The main groups are auth/session, audit start/status/
+results/background worker/actions/shares, websites, account lifecycle, billing
+and Stripe webhooks, AI explanations, admin users, contact messages and
+onboarding. Services live beside them in `src/services`; database/storage and
+Supabase tenant repositories are there, while scoring/collection lives in
+`@ottimo/engine`.
+
+### Environment variables
 
 | Variable | Purpose |
 | --- | --- |
@@ -60,7 +86,8 @@ npm test            # all unit/function tests (50 files, 414 tests as of this sp
 npm run test:security  # auth/persistence security subset (33 tests)
 ```
 
-`npm run build` is an alias for typecheck. There is no bundle step: Netlify bundles the functions directly.
+`npm run build` is an alias for typecheck. There is no bundle step: the app's
+Netlify build bundles the functions directly.
 
 ## Tests
 
@@ -68,4 +95,17 @@ The suite covers function contracts (status codes, cookies, rate limits, caps, s
 
 ## Deployment
 
-This repo is private and is deployed as part of the Ottimo Netlify site, alongside the app build. Builds consume the pinned `@ottimo/engine` and `@ottimo/contracts` commits; one site preserves the existing auth cookie and share-link behaviour. Publishing this package to a registry is out of scope unless the app and API are deployed separately.
+This repo is private and is deployed as part of the Ottimo Netlify site,
+alongside the app build. The app's `prebuild` clones this repo at `api-rev.txt`,
+installs dependencies and bundles its functions; this repo is not published to a
+registry and has no separate Netlify site. Builds consume the pinned
+`@ottimo/engine` and `@ottimo/contracts` commits; one site preserves the existing
+auth cookie and share-link behaviour.
+
+Set the environment variables above in the Netlify site (production only; branch
+deploys/previews are off). The API's own `netlify.toml` declares the function
+directory and the background worker's 300-second timeout. For the full local
+workflow and deployment checklist, see the Ottimo app's
+[local development workflow](../../ottimo/docs/local-development.md) and
+[deployment](../../ottimo/docs/deployment.md) documentation, and
+[supabase/README.md](supabase/README.md) for database work.
