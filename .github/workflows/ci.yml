@@ -30,6 +30,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
+          cache-dependency-path: api/package-lock.json
 
       # The API's package.json uses file:../contracts and file:../engine, so
       # CI has to provide the documented sibling layout before npm ci.

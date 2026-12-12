@@ -30,9 +30,12 @@ jobs:
         uses: supabase/setup-cli@v1
         with:
           version: 2.117.0
-      # Rebuild the local database from supabase/migrations so the pgTAP
-      # contracts always exercise the schema in this repository, then run
-      # every file under supabase/tests.
+      # db reset requires the local stack to be running, and rebuilds the
+      # database from supabase/migrations so the pgTAP contracts always
+      # exercise the schema in this repository.
+      - name: Start local Supabase
+        run: supabase start
+
       - name: Reset local database from migrations
         run: supabase db reset
       - name: Run pgTAP tests
