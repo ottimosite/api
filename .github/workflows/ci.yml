@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: npm ci, typecheck, tests, security
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout API
+        uses: actions/checkout@v4
+        with:
+          path: api
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: api/package-lock.json
+
+      # The API's package.json uses file:../contracts and file:../engine, so
+      # CI has to provide the documented sibling layout before npm ci.
+      - name: Checkout sibling packages
+        run: |
+          git clone --depth 1 https://github.com/ottimosite/contracts.git "$GITHUB_WORKSPACE/contracts"
+          git clone --depth 1 --branch master https://github.com/ottimosite/engine.git "$GITHUB_WORKSPACE/engine"
+
+      - name: Build sibling packages
+        run: |
+          npm ci --prefix "$GITHUB_WORKSPACE/contracts"
+          npm run build --prefix "$GITHUB_WORKSPACE/contracts"
+          npm ci --prefix "$GITHUB_WORKSPACE/engine"
+          npm run build --prefix "$GITHUB_WORKSPACE/engine"
+
+      - name: Install API dependencies
+        working-directory: api
+        run: npm ci
+
+      - name: Typecheck
+        working-directory: api
+        run: npm run typecheck
+
+      - name: Security tests
+        working-directory: api
+        run: npm run test:security
+
+      - name: Full test suite
+        working-directory: api
+        run: npm test
