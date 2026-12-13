@@ -83,6 +83,7 @@ const finding = (overrides: Partial<AuditFinding> & { id: string }): AuditFindin
 })
 
 const site = (pages: Array<{ url: string; report: AuditReport }>): ServerSiteAuditReport => ({
+  chromiumVersion: '158.0.8127.0',
   run: {
     id: 'site-run',
     status: 'completed',

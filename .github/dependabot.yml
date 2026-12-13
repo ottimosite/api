@@ -1,0 +1,21 @@
+version: 2
+updates:
+  # Chromium is a security patch surface (Paladin Bundle A): it audits
+  # user-submitted pages. Keep its updates visible and frequent.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    allow:
+      - dependency-name: "@sparticuz/chromium"
+      - dependency-name: "playwright"
+    labels:
+      - security
+      - chromium
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    ignore:
+      - dependency-name: "@sparticuz/chromium"
+      - dependency-name: "playwright"
