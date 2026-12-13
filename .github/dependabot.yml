@@ -12,10 +12,3 @@ updates:
     labels:
       - security
       - chromium
-  - package-ecosystem: npm
-    directory: /
-    schedule:
-      interval: monthly
-    ignore:
-      - dependency-name: "@sparticuz/chromium"
-      - dependency-name: "playwright"
