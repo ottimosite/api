@@ -3,12 +3,16 @@ import { SupabaseRequestAuthenticator } from '../../src/services/supabase-auth'
 import { SupabaseWorkspaceRepository } from '../../src/services/supabase-tenant-repository'
 import { getMonthlyAuditCount } from '../../src/services/audit-usage'
 import { getWorkspacePlan, planLimitsFor } from '../../src/services/billing-plans'
-import { stripeCheckoutConfig } from '../../src/services/stripe'
+import { stripeCheckoutConfig, stripePriceIdForOffer, stripeSecretKey, stripeWebhookSecret } from '../../src/services/stripe'
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), {
   status,
   headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
 })
+
+// Keep the paid audit offer unavailable until its production worker and
+// fulfillment path are implemented and verified.
+const PAID_AUDIT_WORKER_READY = false
 
 /**
  * The workspace's current plan, its limits, this month's audit usage, and
@@ -42,6 +46,7 @@ export default async (request: Request) => {
     return json(200, {
       plan: billing.plan,
       configured: stripeCheckoutConfig() !== undefined,
+      pilotAvailable: Boolean(PAID_AUDIT_WORKER_READY && stripeSecretKey() && stripeWebhookSecret() && stripePriceIdForOffer('pilot')),
       limits,
       subscription: billing.stripeSubscriptionId
         ? {

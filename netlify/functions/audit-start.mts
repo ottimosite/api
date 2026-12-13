@@ -157,7 +157,7 @@ export default async (request: Request) => {
     // active-job reuse, so resubmitting a running audit still returns
     // 202 instead of a cap error.
     const usedThisMonth = await getMonthlyAuditCount(storage, session.tenantId)
-    if (usedThisMonth >= limits.auditsPerMonth) {
+    if (limits.auditsPerMonth !== null && usedThisMonth >= limits.auditsPerMonth) {
       return json(
         429,
         { error: { code: 'AUDIT_MONTHLY_LIMIT_REACHED', message: monthlyLimitMessageFor(limits) } },

@@ -30,17 +30,17 @@ function memoryAdapter(): { adapter: ServerStorageAdapter; values: Map<string, u
 
 describe('billing plans (M5)', () => {
   it('keeps the free tier at the M6 numbers', () => {
-    expect(PLAN_LIMITS.free).toEqual({ auditsPerMonth: 10, maxWebsitesPerWorkspace: 1, maxPagesPerAudit: 10 })
+    expect(PLAN_LIMITS.free).toEqual({ auditsPerMonth: null, maxWebsitesPerWorkspace: 1, maxPagesPerAudit: 3 })
     expect(planLimitsFor('free')).toEqual(PLAN_LIMITS.free)
   })
 
   it('gives paid tiers the same audit and page caps as free, by design', () => {
     // The differentiator is the expert hands-on work, not the quota
     // (Adrian, 2026-12-09). These two numbers are the adjustable knob.
-    expect(PLAN_LIMITS.improve.auditsPerMonth).toBe(10)
-    expect(PLAN_LIMITS.improve.maxPagesPerAudit).toBe(10)
-    expect(PLAN_LIMITS.partner.auditsPerMonth).toBe(10)
-    expect(PLAN_LIMITS.partner.maxPagesPerAudit).toBe(10)
+    expect(PLAN_LIMITS.improve.auditsPerMonth).toBeNull()
+    expect(PLAN_LIMITS.improve.maxPagesPerAudit).toBe(3)
+    expect(PLAN_LIMITS.partner.auditsPerMonth).toBeNull()
+    expect(PLAN_LIMITS.partner.maxPagesPerAudit).toBe(3)
   })
 
   it('gives Improve one website and Partner three', () => {
@@ -48,16 +48,16 @@ describe('billing plans (M5)', () => {
     expect(PLAN_LIMITS.partner.maxWebsitesPerWorkspace).toBe(3)
   })
 
-  it('prices Improve at $199 and Partner at $299 a month in USD', () => {
-    expect(planDetailsFor('improve').priceUsdMonthly).toBe(199)
-    expect(planDetailsFor('partner').priceUsdMonthly).toBe(299)
+  it('shows the agreed sterling prices and offers', () => {
+    expect(planDetailsFor('improve').priceGbp).toBe(200)
+    expect(planDetailsFor('partner').priceGbp).toBe(500)
     expect(planDetailsFor('free').priceUsdMonthly).toBe(0)
-    expect(PLANS.map(plan => plan.name)).toEqual(['Explore', 'Improve', 'Partner'])
+    expect(PLANS.map(plan => plan.name)).toEqual(['Free', 'Audit pilot', 'Ongoing service'])
   })
 
   it('keeps the free-tier limit messages byte-identical to the M6 messages', () => {
     expect(monthlyLimitMessageFor(PLAN_LIMITS.free, new Date('2026-12-09T10:00:00Z'))).toBe(
-      "You've used all 10 audits for this month. Your allowance renews on 1 January.",
+      'There is no monthly audit limit.',
     )
     expect(websiteLimitMessageFor(PLAN_LIMITS.free)).toBe(
       'You can add up to 1 website per workspace. This workspace already has 1 website.',

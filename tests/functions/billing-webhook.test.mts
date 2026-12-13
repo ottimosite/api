@@ -31,6 +31,7 @@ function stubEnv(withWebhookSecret = true) {
   vi.stubEnv('STRIPE_WEBHOOK_SECRET', withWebhookSecret ? WEBHOOK_SECRET : '')
   vi.stubEnv('STRIPE_PRICE_IMPROVE', 'price_improve')
   vi.stubEnv('STRIPE_PRICE_PARTNER', 'price_partner')
+  vi.stubEnv('STRIPE_PRICE_ONGOING', 'price_partner')
 }
 
 function sign(payload: string, timestamp: number): string {
@@ -150,6 +151,46 @@ describe('billing-webhook function', () => {
       currentPeriodEnd: '2026-09-21T14:13:20.000Z',
       cancelAtPeriodEnd: false,
     })
+  })
+
+  it('queues a paid £200 pilot request only after verified payment', async () => {
+    stubEnv()
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }))
+    const nowSeconds = Math.floor(Date.now() / 1000)
+    const payload = JSON.stringify({
+      id: 'evt_pilot_paid', type: 'checkout.session.completed', created: nowSeconds,
+      data: { object: {
+        id: 'cs_pilot', mode: 'payment', payment_status: 'paid', amount_total: 20_000,
+        currency: 'gbp', payment_intent: 'pi_pilot',
+        metadata: { tenant_id: 'workspace-1', offer: 'pilot', request_id: 'request-1' },
+      } },
+    })
+    const response = await handler(webhookRequest(payload, sign(payload, nowSeconds)))
+    expect(response.status).toBe(200)
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/rest/v1/paid_audit_requests?id=eq.request-1&workspace_id=eq.workspace-1&status=eq.checkout_pending'),
+      expect.objectContaining({ method: 'PATCH' }),
+    )
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toMatchObject({
+      status: 'paid', stripe_checkout_session_id: 'cs_pilot', stripe_payment_intent_id: 'pi_pilot',
+      amount_total: 20_000, currency: 'gbp', stripe_event_id: 'evt_pilot_paid',
+    })
+  })
+
+  it('does not queue or acknowledge a pilot with the wrong amount', async () => {
+    stubEnv()
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }))
+    const nowSeconds = Math.floor(Date.now() / 1000)
+    const payload = JSON.stringify({
+      id: 'evt_pilot_bad_amount', type: 'checkout.session.completed',
+      data: { object: {
+        id: 'cs_pilot', mode: 'payment', payment_status: 'paid', amount_total: 100,
+        currency: 'gbp', metadata: { tenant_id: 'workspace-1', offer: 'pilot', request_id: 'request-1' },
+      } },
+    })
+    const response = await handler(webhookRequest(payload, sign(payload, nowSeconds)))
+    expect(response.status).toBe(500)
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('does not grant a plan when the subscription fetch fails after checkout (F8)', async () => {

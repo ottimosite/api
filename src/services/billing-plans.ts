@@ -5,25 +5,17 @@ import { publicContent } from '../pages/public-content.mjs'
 /**
  * Plans and entitlements (M5, Adrian 2026-12-09).
  *
- * Agreed spec — Stripe, monthly subscriptions, prices in US dollars as
- * standard (a UK customer pays the GBP equivalent):
- * - Explore (free): 1 website, 10 audits a month, up to 10 pages per audit,
- *   self-serve.
- * - Improve: $199/month, 1 website, hands-on expert action plan after
- *   diagnosing and testing.
- * - Partner: $299/month, up to 3 websites, hands-on expert action plans
- *   plus monitoring.
+ * Current product spec (Adrian, 2026-12-13): free self-serve audit on one
+ * site, up to three pages per run, without a monthly quota. The paid pilot
+ * is a one-time £200 service; ongoing service is £500/month for up to three
+ * sites. Public offer copy lives in public-content.mjs.
  *
- * The hands-on work (diagnosing, testing, expert action plans) is delivered
- * by Adrian himself — this module carries the plan and its entitlement
+ * The hands-on work is delivered by a human agent — this module carries the plan and its entitlement
  * flags only, never a delivery workflow.
  *
- * Paid tiers' audit and page caps default to the free numbers (10 audits a
- * month, 10 pages per audit): the differentiator between tiers is the
- * expert hands-on work, not the quota. Those two numbers are the adjustable
- * knob — raise them here, in PLAN_LIMITS, and every enforcement point
- * follows, because audit-start and websites-add read their caps from
- * planLimitsFor(), never from hard-coded numbers.
+ * Free audits have no monthly cap and allow up to three hosted pages per
+ * run. All entitlements are centralized here; audit-start and websites-add
+ * read their caps from planLimitsFor().
  *
  * The workspace's plan lives in the same durable tenant store as M6's
  * usage records (no new SQL migration, no new secrets): one record per
@@ -34,7 +26,7 @@ import { publicContent } from '../pages/public-content.mjs'
 export type PlanId = 'free' | 'improve' | 'partner'
 
 export interface PlanLimits {
-  auditsPerMonth: number
+  auditsPerMonth: number | null
   maxWebsitesPerWorkspace: number
   maxPagesPerAudit: number
 }
@@ -57,6 +49,8 @@ export interface PlanDetails {
   id: PlanId
   name: string
   priceUsdMonthly: number
+  priceGbp: number
+  billingLabel: string
   tagline: string
   inclusions: string[]
 }
@@ -147,6 +141,7 @@ export async function setWorkspacePlan(
  * the plan's own numbers substituted for a paying workspace.
  */
 export function monthlyLimitMessageFor(limits: PlanLimits, now = new Date()): string {
+  if (limits.auditsPerMonth === null) return 'There is no monthly audit limit.'
   return `You've used all ${limits.auditsPerMonth} audits for this month. Your allowance renews on ${nextMonthResetLabel(now)}.`
 }
 
