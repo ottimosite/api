@@ -3,7 +3,7 @@ import { STORAGE_SCHEMA_VERSION, type ServerStorageAdapter } from './persistence
 /**
  * Metering caps (M6, issue #348): agreed with Adrian 2026-12-09.
  *
- * - 10 audit attempts per month per workspace. Paladin F6 (2026-12-11)
+ * - Free workspaces have no monthly audit quota. Paladin F6 (2026-12-11)
  *   superseded the M4 completed-only rule: a failed or partial run
  *   still burns up to 300s of worker, so attempts count. Recording is
  *   idempotent on job id, so retrying the same job is not charged
@@ -12,9 +12,9 @@ import { STORAGE_SCHEMA_VERSION, type ServerStorageAdapter } from './persistence
  *   between tiers is the expert hands-on work, not the website count
  *   (Adrian, 2026-12-09 13:53). Enforced in websites-add and in
  *   audit-start's bare-URL path, which auto-creates a website record.
- * - 10 pages per audit is already the engine cap (audit-site-background
- *   passes maxPages: 10 to runSiteAudit; clampAuditLimits enforces it) —
- *   verified, not re-implemented here.
+ * - Free hosted runs are limited to 3 pages by audit-site-background,
+ *   which passes that cap to runSiteAudit. The engine's general safety
+ *   default remains 10 pages for local use.
  *
  * There is no billing here: M6 is caps only. Plans, checkout and Stripe
  * are M5, a separate item.
@@ -31,9 +31,9 @@ import { STORAGE_SCHEMA_VERSION, type ServerStorageAdapter } from './persistence
  */
 
 export const FREE_TIER_LIMITS = {
-  auditsPerMonth: 10,
+  auditsPerMonth: null,
   maxWebsitesPerWorkspace: 1,
-  maxPagesPerAudit: 10,
+  maxPagesPerAudit: 3,
 } as const
 
 /**
@@ -42,10 +42,9 @@ export const FREE_TIER_LIMITS = {
  * numbers being hard-coded in several places. Enforcement reads these
  * derived constants; nothing else in the codebase should hard-code a cap.
  *
- * maxPagesPerAudit is the free tier's page allowance as stated here; the
- * engine enforces the same 10 today from audit-safety.ts
- * (DEFAULT_AUDIT_SAFETY_LIMITS.maxPages / clampAuditLimits, verified by
- * the M6 agent) — M5 can unify the two when it introduces entitlements.
+ * maxPagesPerAudit documents the hosted free tier. The audit engine's
+ * general default is higher for local runs; the hosted background function
+ * passes this tier's configured cap explicitly.
  */
 export const AUDITS_PER_MONTH = FREE_TIER_LIMITS.auditsPerMonth
 export const MAX_WEBSITES_PER_WORKSPACE = FREE_TIER_LIMITS.maxWebsitesPerWorkspace
@@ -84,6 +83,7 @@ export function secondsUntilNextMonth(now = new Date()): number {
 }
 
 export function monthlyLimitMessage(now = new Date()): string {
+  if (AUDITS_PER_MONTH === null) return 'There is no monthly audit limit.'
   return `You've used all ${AUDITS_PER_MONTH} audits for this month. Your allowance renews on ${nextMonthResetLabel(now)}.`
 }
 

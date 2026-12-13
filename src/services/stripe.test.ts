@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   StripeError,
   createCheckoutSession,
+  priceMatchesOffer,
   planFromSubscription,
   stripeRequest,
   subscriptionIsActive,
@@ -80,6 +81,29 @@ describe('Stripe client (M5)', () => {
   })
 
   describe('Stripe API requests', () => {
+    it('accepts only configured £200 one-time and £500 monthly GBP prices', () => {
+      expect(priceMatchesOffer({ id: 'pilot', currency: 'gbp', unit_amount: 20_000, type: 'one_time' }, 'pilot')).toBe(true)
+      expect(priceMatchesOffer({ id: 'wrong', currency: 'usd', unit_amount: 20_000, type: 'one_time' }, 'pilot')).toBe(false)
+      expect(priceMatchesOffer({ id: 'ongoing', currency: 'gbp', unit_amount: 50_000, type: 'recurring', recurring: { interval: 'month', interval_count: 1 } }, 'ongoing')).toBe(true)
+      expect(priceMatchesOffer({ id: 'wrong', currency: 'gbp', unit_amount: 50_000, type: 'recurring', recurring: { interval: 'year', interval_count: 1 } }, 'ongoing')).toBe(false)
+    })
+
+    it('creates a one-time pilot checkout with an opaque request reference', async () => {
+      const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+        new Response(JSON.stringify({ id: 'cs_test', url: 'https://checkout.stripe.com/pay/cs_test' }), { status: 200 }),
+      )
+      await createCheckoutSession('sk_test', {
+        priceId: 'price_pilot', tenantId: 'workspace-1', offer: 'pilot', mode: 'payment', requestId: 'request-1',
+        successUrl: 'https://ottimo.test/app/account?audit=success', cancelUrl: 'https://ottimo.test/pricing?billing=cancelled',
+      })
+      const params = new URLSearchParams(String((fetchMock.mock.calls[0][1] as RequestInit).body))
+      expect(params.get('mode')).toBe('payment')
+      expect(params.get('metadata[tenant_id]')).toBe('workspace-1')
+      expect(params.get('metadata[offer]')).toBe('pilot')
+      expect(params.get('metadata[request_id]')).toBe('request-1')
+      expect(params.get('subscription_data[metadata][tenant_id]')).toBeNull()
+    })
+
     it('sends a form-encoded POST with the secret key and API version', async () => {
       const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
         new Response(JSON.stringify({ id: 'cs_test', url: 'https://checkout.stripe.com/pay/cs_test' }), { status: 200 }),

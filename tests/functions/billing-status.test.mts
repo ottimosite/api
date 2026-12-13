@@ -34,6 +34,8 @@ function stubEnv(withStripe = true) {
   vi.stubEnv('STRIPE_SECRET_KEY', withStripe ? 'sk_test' : '')
   vi.stubEnv('STRIPE_PRICE_IMPROVE', withStripe ? 'price_improve' : '')
   vi.stubEnv('STRIPE_PRICE_PARTNER', withStripe ? 'price_partner' : '')
+  vi.stubEnv('STRIPE_PRICE_ONGOING', withStripe ? 'price_ongoing' : '')
+  vi.stubEnv('STRIPE_WEBHOOK_SECRET', withStripe ? 'whsec_test' : '')
 }
 
 function signedRequest(): Request {
@@ -111,7 +113,8 @@ describe('billing-status function', () => {
     expect(await response.json()).toEqual({
       plan: 'free',
       configured: true,
-      limits: { auditsPerMonth: 10, maxWebsitesPerWorkspace: 1, maxPagesPerAudit: 10 },
+      pilotAvailable: false,
+      limits: { auditsPerMonth: null, maxWebsitesPerWorkspace: 1, maxPagesPerAudit: 3 },
       subscription: null,
       auditsUsedThisMonth: 0,
     })
@@ -136,7 +139,8 @@ describe('billing-status function', () => {
     expect(await response.json()).toEqual({
       plan: 'partner',
       configured: true,
-      limits: { auditsPerMonth: 10, maxWebsitesPerWorkspace: 3, maxPagesPerAudit: 10 },
+      pilotAvailable: false,
+      limits: { auditsPerMonth: null, maxWebsitesPerWorkspace: 3, maxPagesPerAudit: 3 },
       subscription: { status: 'active', currentPeriodEnd: '2027-01-09T00:00:00.000Z', cancelAtPeriodEnd: false },
       auditsUsedThisMonth: 3,
     })

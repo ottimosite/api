@@ -122,7 +122,7 @@ export default async (request: Request) => {
       ? input.categories.filter(category => auditCategories.includes(category))
       : auditCategories
     const report = await runSiteAudit(website.url, categories, {
-      maxPages: 10,
+      maxPages: 3,
       // Real progress for the run page: the engine reports each page
       // as it lands, and the worker writes it into the job so the
       // 2-second audit-status poll carries it. Best-effort — a failed

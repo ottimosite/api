@@ -136,15 +136,66 @@ export default async (request: Request) => {
 
   const prices = {
     priceImprove: process.env.STRIPE_PRICE_IMPROVE ?? '',
-    pricePartner: process.env.STRIPE_PRICE_PARTNER ?? '',
+    pricePartner: process.env.STRIPE_PRICE_ONGOING ?? process.env.STRIPE_PRICE_PARTNER ?? '',
   }
   const adapter = createSupabaseStorageAdapter({ url: supabaseUrl, secretKey })
   const now = new Date()
 
   try {
+    if (event.type === 'checkout.session.expired') {
+      const expiredSession = asRecord(event.data.object)
+      const metadata = asRecord(expiredSession.metadata)
+      const tenantId = stringField(metadata, 'tenant_id')
+      const requestId = metadata.offer === 'pilot' ? stringField(metadata, 'request_id') : undefined
+      const sessionId = stringField(expiredSession, 'id')
+      if (tenantId && requestId && sessionId) {
+        const expired = await fetch(
+          `${supabaseUrl}/rest/v1/paid_audit_requests?id=eq.${encodeURIComponent(requestId)}&workspace_id=eq.${encodeURIComponent(tenantId)}&status=eq.checkout_pending`,
+          {
+            method: 'PATCH',
+            headers: { apikey: secretKey, authorization: `Bearer ${secretKey}`, 'content-type': 'application/json', prefer: 'return=minimal' },
+            body: JSON.stringify({ status: 'failed', stripe_checkout_session_id: sessionId, stripe_event_id: event.id, failure_reason: 'checkout_expired' }),
+          },
+        )
+        if (!expired.ok) return json(500, { error: { code: 'BILLING_WEBHOOK_FAILED', message: 'The billing event could not be recorded.' } })
+      }
+      return json(200, { received: true })
+    }
+
     if (event.type === 'checkout.session.completed') {
       const sessionObject = asRecord(event.data.object)
       const tenantId = stringField(asRecord(sessionObject.metadata), 'tenant_id')
+      const metadata = asRecord(sessionObject.metadata)
+      if (sessionObject.mode === 'payment' && metadata.offer === 'pilot') {
+        const requestId = stringField(metadata, 'request_id')
+        const sessionId = stringField(sessionObject, 'id')
+        const paymentIntentId = stringField(sessionObject, 'payment_intent')
+        const amount = sessionObject.amount_total
+        const currency = stringField(sessionObject, 'currency')
+        if (!tenantId || !requestId || !sessionId || sessionObject.payment_status !== 'paid' || amount !== 20000 || currency !== 'gbp') {
+          console.error('[billing-webhook] pilot checkout did not match the configured £200 GBP order')
+          return json(500, { error: { code: 'BILLING_WEBHOOK_FAILED', message: 'The billing event could not be recorded.' } })
+        }
+        const updated = await fetch(
+          `${supabaseUrl}/rest/v1/paid_audit_requests?id=eq.${encodeURIComponent(requestId)}&workspace_id=eq.${encodeURIComponent(tenantId)}&status=eq.checkout_pending`,
+          {
+            method: 'PATCH',
+            headers: { apikey: secretKey, authorization: `Bearer ${secretKey}`, 'content-type': 'application/json', prefer: 'return=minimal' },
+            // Payment is recorded, but paid audits wait for an explicit
+            // administrator decision before any worker can claim them.
+            body: JSON.stringify({
+              status: 'paid', stripe_checkout_session_id: sessionId,
+              stripe_payment_intent_id: paymentIntentId ?? null, stripe_event_id: event.id,
+              amount_total: amount, currency, paid_at: new Date().toISOString(),
+            }),
+          },
+        )
+        if (!updated.ok) {
+          console.error(`[billing-webhook] could not queue paid audit request ${requestId}: HTTP ${updated.status}`)
+          return json(500, { error: { code: 'BILLING_WEBHOOK_FAILED', message: 'The billing event could not be recorded.' } })
+        }
+        return json(200, { received: true })
+      }
       const subscriptionId = stringField(sessionObject, 'subscription')
       const customerId = stringField(sessionObject, 'customer')
       if (!tenantId || !subscriptionId || !customerId) {

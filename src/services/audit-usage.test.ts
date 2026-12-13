@@ -37,13 +37,13 @@ const DECEMBER = new Date('2026-12-09T11:00:00.000Z')
 const NOVEMBER = new Date('2026-11-20T11:00:00.000Z')
 
 describe('audit usage (M6 caps)', () => {
-  it('agrees the caps Adrian set: 10 audits a month, 1 website (free tier)', () => {
+  it('agrees the free tier: no monthly quota, 1 website and 3 pages per audit', () => {
     // The caps live in one definition (FREE_TIER_LIMITS) so M5 can raise
     // them per plan later; enforcement reads these derived constants.
     expect(FREE_TIER_LIMITS).toEqual({
-      auditsPerMonth: 10,
+      auditsPerMonth: null,
       maxWebsitesPerWorkspace: 1,
-      maxPagesPerAudit: 10,
+      maxPagesPerAudit: 3,
     })
     expect(AUDITS_PER_MONTH).toBe(FREE_TIER_LIMITS.auditsPerMonth)
     expect(MAX_WEBSITES_PER_WORKSPACE).toBe(FREE_TIER_LIMITS.maxWebsitesPerWorkspace)
@@ -121,9 +121,7 @@ describe('audit usage (M6 caps)', () => {
   })
 
   it('names the renewal date in the monthly-limit message', () => {
-    expect(monthlyLimitMessage(new Date('2026-12-09T11:00:00.000Z'))).toBe(
-      "You've used all 10 audits for this month. Your allowance renews on 1 January.",
-    )
+    expect(monthlyLimitMessage(new Date('2026-12-09T11:00:00.000Z'))).toBe('There is no monthly audit limit.')
     expect(nextMonthResetLabel(new Date('2026-12-31T23:00:00.000Z'))).toBe('1 January')
     expect(secondsUntilNextMonth(new Date('2026-12-09T11:00:00.000Z'))).toBeGreaterThan(0)
     expect(secondsUntilNextMonth(new Date('2026-12-31T23:59:00.000Z'))).toBeLessThanOrEqual(60)

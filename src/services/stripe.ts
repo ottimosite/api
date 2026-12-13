@@ -51,6 +51,31 @@ export function stripePriceIdForPlan(
   return (plan === 'improve' ? env.STRIPE_PRICE_IMPROVE : env.STRIPE_PRICE_PARTNER) || undefined
 }
 
+export type PaidOffer = 'pilot' | 'ongoing'
+
+export interface StripePrice {
+  id: string
+  currency: string
+  unit_amount: number | null
+  type: 'one_time' | 'recurring'
+  recurring?: { interval: string; interval_count: number }
+}
+
+export function stripePriceIdForOffer(offer: PaidOffer, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return (offer === 'pilot' ? env.STRIPE_PRICE_PILOT : env.STRIPE_PRICE_ONGOING) || undefined
+}
+
+export async function getPrice(secretKey: string, priceId: string): Promise<StripePrice> {
+  return stripeRequest<StripePrice>(secretKey, 'GET', `/prices/${encodeURIComponent(priceId)}`)
+}
+
+export function priceMatchesOffer(price: StripePrice, offer: PaidOffer): boolean {
+  if (price.currency !== 'gbp') return false
+  if (offer === 'pilot') return price.unit_amount === 20_000 && price.type === 'one_time' && !price.recurring
+  return price.unit_amount === 50_000 && price.type === 'recurring' &&
+    price.recurring?.interval === 'month' && price.recurring.interval_count === 1
+}
+
 /** Everything checkout and the portal need, or undefined when incomplete. */
 export function stripeCheckoutConfig(env: NodeJS.ProcessEnv = process.env): {
   secretKey: string
@@ -58,9 +83,10 @@ export function stripeCheckoutConfig(env: NodeJS.ProcessEnv = process.env): {
   pricePartner: string
 } | undefined {
   const secretKey = stripeSecretKey(env)
-  const priceImprove = stripePriceIdForPlan('improve', env)
-  const pricePartner = stripePriceIdForPlan('partner', env)
-  if (!secretKey || !priceImprove || !pricePartner) return undefined
+  const webhookSecret = stripeWebhookSecret(env)
+  const priceImprove = stripePriceIdForPlan('improve', env) ?? ''
+  const pricePartner = stripePriceIdForOffer('ongoing', env) ?? ''
+  if (!secretKey || !webhookSecret || !pricePartner) return undefined
   return { secretKey, priceImprove, pricePartner }
 }
 
@@ -107,22 +133,30 @@ export async function createCheckoutSession(
   input: {
     priceId: string
     tenantId: string
-    plan: 'improve' | 'partner'
+    plan?: 'improve' | 'partner'
+    offer?: PaidOffer
+    mode?: 'subscription' | 'payment'
+    requestId?: string
     customerId?: string
     successUrl: string
     cancelUrl: string
   },
 ): Promise<CheckoutSession> {
   return stripeRequest<CheckoutSession>(secretKey, 'POST', '/checkout/sessions', {
-    mode: 'subscription',
+    mode: input.mode ?? 'subscription',
     'line_items[0][price]': input.priceId,
     'line_items[0][quantity]': '1',
     success_url: input.successUrl,
     cancel_url: input.cancelUrl,
     'metadata[tenant_id]': input.tenantId,
-    'metadata[plan]': input.plan,
-    'subscription_data[metadata][tenant_id]': input.tenantId,
-    'subscription_data[metadata][plan]': input.plan,
+    ...(input.plan ? { 'metadata[plan]': input.plan } : {}),
+    ...(input.offer ? { 'metadata[offer]': input.offer } : {}),
+    ...(input.requestId ? { 'metadata[request_id]': input.requestId } : {}),
+    ...(input.mode === 'payment' ? {} : {
+      'subscription_data[metadata][tenant_id]': input.tenantId,
+      ...(input.plan ? { 'subscription_data[metadata][plan]': input.plan } : {}),
+      ...(input.offer ? { 'subscription_data[metadata][offer]': input.offer } : {}),
+    }),
     ...(input.customerId ? { customer: input.customerId } : {}),
   })
 }

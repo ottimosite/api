@@ -2,11 +2,18 @@ import { createSupabaseStorageAdapter } from '../../src/services/supabase-storag
 import { SupabaseRequestAuthenticator } from '../../src/services/supabase-auth'
 import { SupabaseWorkspaceRepository } from '../../src/services/supabase-tenant-repository'
 import { getWorkspacePlan, isPlanId, setWorkspacePlan } from '../../src/services/billing-plans'
+import { canonicaliseUrl } from '../../src/lib/validation'
 import {
   StripeError,
   createCheckoutSession,
+  getPrice,
   getSubscription,
   stripeCheckoutConfig,
+  stripePriceIdForOffer,
+  priceMatchesOffer,
+  stripeSecretKey,
+  stripeWebhookSecret,
+  type PaidOffer,
   subscriptionIsActive,
 } from '../../src/services/stripe'
 
@@ -15,14 +22,18 @@ const json = (status: number, body: unknown) => new Response(JSON.stringify(body
   headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
 })
 
+// Keep one-time audit orders closed until a production worker and delivery
+// path have been implemented and verified. Do not enable this via an env var.
+const PAID_AUDIT_WORKER_READY = false
+
 function originOf(request: Request): string {
   return (process.env.URL ?? new URL(request.url).origin).replace(/\/+$/, '')
 }
 
 /**
- * Starts a Stripe Checkout session for a monthly subscription (M5).
+ * Starts Stripe checkout for the one-time audit pilot or monthly ongoing service.
  *
- * Only Improve and Partner are sold; Explore is free and needs no checkout.
+ * Paid offers are selected by `offer`; the free tier needs no checkout.
  * A workspace that already has an active subscription cannot start a second
  * one — plan changes go through the billing portal, where Stripe handles
  * proration — so checkout answers 409 PLAN_ALREADY_ACTIVE instead of
@@ -53,21 +64,54 @@ export default async (request: Request) => {
     const session = await authenticator.verify(request)
     if (!session) return json(401, { error: { code: 'AUTHENTICATION_REQUIRED', message: 'Authentication is required.' } })
 
-    const stripe = stripeCheckoutConfig()
-    if (!stripe) {
+    const stripeKey = stripeSecretKey()
+    if (!stripeKey || !stripeWebhookSecret()) {
       return json(503, {
         error: { code: 'BILLING_NOT_CONFIGURED', message: 'Billing is not set up yet. Please try again later.' },
       })
     }
 
-    const input = await request.json() as { plan?: unknown }
-    const plan = input.plan
-    if (plan !== 'improve' && plan !== 'partner') {
-      return json(400, { error: { code: 'INVALID_PLAN', message: 'Choose Improve or Partner to subscribe.' } })
+    const input = await request.json() as { offer?: unknown; websiteId?: unknown; websiteUrl?: unknown }
+    const offer = input.offer
+    if (offer !== 'pilot' && offer !== 'ongoing') {
+      return json(400, { error: { code: 'INVALID_OFFER', message: 'Choose the audit pilot or ongoing service.' } })
     }
+    const priceId = stripePriceIdForOffer(offer as PaidOffer)
+    if (!priceId) return json(503, { error: { code: 'BILLING_NOT_CONFIGURED', message: 'Billing is not set up yet. Please try again later.' } })
+    const price = await getPrice(stripeKey, priceId)
+    if (!priceMatchesOffer(price, offer)) {
+      console.error(`[billing-checkout] configured ${offer} price ${priceId} must be ${offer === 'pilot' ? '£200 once' : '£500/month'}`)
+      return json(503, { error: { code: 'PRICE_CONFIGURATION_INVALID', message: 'Billing is being configured. Please try again later.' } })
+    }
+
+    if (offer === 'pilot') {
+      if (!PAID_AUDIT_WORKER_READY) {
+        return json(503, { error: { code: 'AUDIT_WORKER_NOT_CONFIGURED', message: 'The paid audit service is not accepting orders yet.' } })
+      }
+      const targetUrl = typeof input.websiteUrl === 'string' ? canonicaliseUrl(input.websiteUrl) : null
+      if (!targetUrl) return json(400, { error: { code: 'INVALID_WEBSITE', message: 'Enter a valid public http(s) website URL.' } })
+      const created = await fetch(`${supabaseUrl}/rest/v1/paid_audit_requests`, {
+        method: 'POST',
+        headers: { apikey: secretKey, authorization: `Bearer ${secretKey}`, 'content-type': 'application/json', prefer: 'return=representation' },
+        body: JSON.stringify({ workspace_id: session.tenantId, target_url: targetUrl, max_pages: 9 }),
+      })
+      const rows = await created.json().catch(() => []) as Array<{ id?: string }>
+      if (!created.ok || !rows[0]?.id) throw new Error('PAID_AUDIT_REQUEST_CREATE_FAILED')
+      const origin = originOf(request)
+      const checkoutSession = await createCheckoutSession(stripeKey, {
+        priceId, tenantId: session.tenantId, offer, mode: 'payment', requestId: rows[0].id,
+        successUrl: `${origin}/app/account?audit=success`, cancelUrl: `${origin}/pricing?billing=cancelled`,
+      })
+      if (!checkoutSession.url) return json(502, { error: { code: 'BILLING_ERROR', message: 'Checkout could not be started.' } })
+      return json(200, { url: checkoutSession.url })
+    }
+
+    const stripe = stripeCheckoutConfig()
+    if (!stripe) return json(503, { error: { code: 'BILLING_NOT_CONFIGURED', message: 'Billing is not set up yet. Please try again later.' } })
 
     const adapter = createSupabaseStorageAdapter({ url: supabaseUrl, secretKey })
     const billing = await getWorkspacePlan(adapter, session.tenantId)
+    const plan = 'partner' as const
 
     // An active subscription blocks a second checkout. Verify against
     // Stripe rather than trusting the stored record alone: a stale record
@@ -98,9 +142,10 @@ export default async (request: Request) => {
 
     const origin = originOf(request)
     const checkoutSession = await createCheckoutSession(stripe.secretKey, {
-      priceId: plan === 'improve' ? stripe.priceImprove : stripe.pricePartner,
+      priceId: stripe.pricePartner,
       tenantId: session.tenantId,
       plan,
+      offer,
       customerId: billing.stripeCustomerId,
       successUrl: `${origin}/app/account?billing=success`,
       cancelUrl: `${origin}/pricing?billing=cancelled`,

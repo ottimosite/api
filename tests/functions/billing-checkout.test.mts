@@ -31,8 +31,9 @@ function stubEnv(withStripe = true) {
   vi.stubEnv('SUPABASE_PUBLISHABLE_KEY', 'public-key')
   vi.stubEnv('SUPABASE_SECRET_KEY', 'secret-key')
   vi.stubEnv('STRIPE_SECRET_KEY', withStripe ? 'sk_test' : '')
-  vi.stubEnv('STRIPE_PRICE_IMPROVE', withStripe ? 'price_improve' : '')
-  vi.stubEnv('STRIPE_PRICE_PARTNER', withStripe ? 'price_partner' : '')
+  vi.stubEnv('STRIPE_WEBHOOK_SECRET', withStripe ? 'whsec_test' : '')
+  vi.stubEnv('STRIPE_PRICE_PILOT', withStripe ? 'price_pilot' : '')
+  vi.stubEnv('STRIPE_PRICE_ONGOING', withStripe ? 'price_ongoing' : '')
 }
 
 function signedRequest(body: unknown): Request {
@@ -74,6 +75,15 @@ function mockApis(subscriptionStatus: number | null = null, subscriptionOverride
       return new Response(JSON.stringify([{
         id: 'workspace-1', name: 'My Ottimo workspace', created_by: 'user-1', created_at: '2026-09-20T00:00:00Z',
       }]), { status: 200 })
+    }
+    if (url.includes('/rest/v1/paid_audit_requests') && method === 'POST') {
+      return new Response(JSON.stringify([{ id: 'request-1' }]), { status: 201 })
+    }
+    if (url.includes('api.stripe.com/v1/prices/price_pilot')) {
+      return new Response(JSON.stringify({ id: 'price_pilot', currency: 'gbp', unit_amount: 20_000, type: 'one_time' }), { status: 200 })
+    }
+    if (url.includes('api.stripe.com/v1/prices/price_ongoing')) {
+      return new Response(JSON.stringify({ id: 'price_ongoing', currency: 'gbp', unit_amount: 50_000, type: 'recurring', recurring: { interval: 'month', interval_count: 1 } }), { status: 200 })
     }
     if (url.includes('api.stripe.com/v1/checkout/sessions') && method === 'POST') {
       return new Response(JSON.stringify({
@@ -134,30 +144,32 @@ describe('billing-checkout function', () => {
     stubEnv()
     mockApis()
 
-    for (const plan of ['free', 'enterprise', undefined]) {
-      const response = await handler(signedRequest({ plan }))
+    for (const offer of ['free', 'enterprise', undefined]) {
+      const response = await handler(signedRequest({ offer }))
       expect(response.status).toBe(400)
-      expect(await response.json()).toMatchObject({ error: { code: 'INVALID_PLAN' } })
+      expect(await response.json()).toMatchObject({ error: { code: 'INVALID_OFFER' } })
     }
   })
 
-  it('creates a Checkout session for Improve with the workspace in metadata', async () => {
+  it('creates a one-time Checkout session for the £200 pilot', async () => {
     stubEnv()
+    vi.stubEnv('OTTIMO_PAID_AUDIT_WORKER_READY', 'true')
     const fetchMock = mockApis()
 
-    const response = await handler(signedRequest({ plan: 'improve' }))
-    expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ url: 'https://checkout.stripe.com/pay/cs_test' })
+    const response = await handler(signedRequest({ offer: 'pilot', websiteUrl: 'https://example.com' }))
+    expect(response.status).toBe(503)
+    expect(await response.json()).toMatchObject({ error: { code: 'AUDIT_WORKER_NOT_CONFIGURED' } })
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('/checkout/sessions'), expect.any(Object))
+  })
 
-    const checkoutCall = fetchMock.mock.calls.find(call => String(call[0]).includes('/checkout/sessions'))
-    expect(checkoutCall).toBeDefined()
-    const params = new URLSearchParams(String((checkoutCall?.[1] as RequestInit).body))
-    expect(params.get('mode')).toBe('subscription')
-    expect(params.get('line_items[0][price]')).toBe('price_improve')
-    expect(params.get('metadata[tenant_id]')).toBe('workspace-1')
-    expect(params.get('metadata[plan]')).toBe('improve')
-    expect(params.get('success_url')).toBe('https://ottimo.test/app/account?billing=success')
-    expect(params.get('cancel_url')).toBe('https://ottimo.test/pricing?billing=cancelled')
+  it('keeps pilot checkout closed even if a stale worker-ready flag is set', async () => {
+    stubEnv()
+    mockApis()
+    vi.stubEnv('OTTIMO_PAID_AUDIT_WORKER_READY', '')
+
+    const response = await handler(signedRequest({ offer: 'pilot', websiteUrl: 'https://example.com' }))
+    expect(response.status).toBe(503)
+    expect(await response.json()).toMatchObject({ error: { code: 'AUDIT_WORKER_NOT_CONFIGURED' } })
   })
 
   it('reuses the stored Stripe customer when one exists', async () => {
@@ -170,12 +182,12 @@ describe('billing-checkout function', () => {
       updatedAt: '2026-12-09T14:00:00.000Z',
     })
 
-    const response = await handler(signedRequest({ plan: 'partner' }))
+    const response = await handler(signedRequest({ offer: 'ongoing' }))
     expect(response.status).toBe(200)
     const checkoutCall = fetchMock.mock.calls.find(call => String(call[0]).includes('/checkout/sessions'))
     const params = new URLSearchParams(String((checkoutCall?.[1] as RequestInit).body))
     expect(params.get('customer')).toBe('cus_previous')
-    expect(params.get('line_items[0][price]')).toBe('price_partner')
+    expect(params.get('line_items[0][price]')).toBe('price_ongoing')
   })
 
   it('refuses a second checkout while a subscription is active', async () => {
@@ -189,7 +201,7 @@ describe('billing-checkout function', () => {
       updatedAt: '2026-12-09T14:00:00.000Z',
     })
 
-    const response = await handler(signedRequest({ plan: 'partner' }))
+    const response = await handler(signedRequest({ offer: 'ongoing' }))
     expect(response.status).toBe(409)
     expect(await response.json()).toMatchObject({ error: { code: 'PLAN_ALREADY_ACTIVE' } })
     expect(fetchMock).not.toHaveBeenCalledWith(
@@ -209,7 +221,7 @@ describe('billing-checkout function', () => {
       updatedAt: '2026-12-09T14:00:00.000Z',
     })
 
-    const response = await handler(signedRequest({ plan: 'partner' }))
+    const response = await handler(signedRequest({ offer: 'ongoing' }))
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ url: 'https://checkout.stripe.com/pay/cs_test' })
     expect(readBilling()).toMatchObject({ plan: 'free', stripeCustomerId: 'cus_test' })

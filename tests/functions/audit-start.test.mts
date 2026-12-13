@@ -379,27 +379,20 @@ describe('audit-start function', () => {
     )
   })
 
-  it('refuses to queue when the workspace has used all 10 audits this month (M6 monthly cap)', async () => {
+  it('continues to queue after the former monthly quota is exceeded', async () => {
     stubEnv()
     const fetchMock = mockSupabase()
     seedMonthlyUsage(10)
 
     const response = await handler(signedRequest({ websiteId: 'website-1' }))
-    expect(response.status).toBe(429)
-    expect(await response.json()).toMatchObject({
-      error: {
-        code: 'AUDIT_MONTHLY_LIMIT_REACHED',
-        message: expect.stringMatching(/^You've used all 10 audits for this month\. Your allowance renews on 1 /),
-      },
-    })
-    expect(response.headers.get('retry-after')).toMatch(/^\d+$/)
-    expect(fetchMock).not.toHaveBeenCalledWith(
+    expect(response.status).toBe(202)
+    expect(fetchMock).toHaveBeenCalledWith(
       expect.stringContaining('/.netlify/functions/audit-site-background'),
       expect.any(Object),
     )
   })
 
-  it('queues an audit when the workspace is under the 10-audit monthly cap', async () => {
+  it('queues an audit when the workspace has recorded earlier monthly usage', async () => {
     stubEnv()
     mockSupabase()
     seedMonthlyUsage(9)
@@ -411,7 +404,7 @@ describe('audit-start function', () => {
     expect(payload.jobId).toBeTruthy()
   })
 
-  it('returns the existing running audit even when the monthly cap is used up (M6: reuse is not a new audit)', async () => {
+  it('returns the existing running audit when there is historical monthly usage', async () => {
     stubEnv()
     mockSupabase()
     seedMonthlyUsage(10)
@@ -424,21 +417,14 @@ describe('audit-start function', () => {
     expect(await response.json()).toMatchObject({ jobId: 'job-existing', state: 'audit_queued', websiteId: 'website-1' })
   })
 
-  it('refuses to queue for a Partner workspace that used all 10 audits (M5: paid tiers share the 10/month cap)', async () => {
+  it('does not impose a monthly audit quota on the ongoing service workspace', async () => {
     stubEnv()
     mockSupabase()
     seedMonthlyUsage(10)
     seedBilling(partnerBilling())
 
-    // Partner's audit cap is the free number (10/month) by design — the
-    // tier difference is the expert work, not the quota — so 10 used is
-    // still the cap. This test pins the shared cap; raise PLAN_LIMITS
-    // to move it.
     const response = await handler(signedRequest({ websiteId: 'website-1' }))
-    expect(response.status).toBe(429)
-    expect(await response.json()).toMatchObject({
-      error: { code: 'AUDIT_MONTHLY_LIMIT_REACHED' },
-    })
+    expect(response.status).toBe(202)
   })
 
   it('creates the website for a bare URL on a Partner workspace with one site already (M5: 3 sites)', async () => {
