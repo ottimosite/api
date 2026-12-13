@@ -62,6 +62,55 @@ const REMOVED_CHROMIUM_ARGS = [
 ] as const
 
 /**
+ * Paladin ruling 13 Dec 2026 (Bundle A): Chromium freshness is a
+ * security control. @sparticuz/chromium is exact-pinned; the bundled
+ * binary version below was verified by launching it
+ * (`Chromium 158.0.8127.0`). 149.0.7827.22 predated exploited-in-
+ * the-wild fixes and must never ship again. Dependabot + the CI
+ * freshness check (.github/workflows/chromium-freshness.yml) flag
+ * drift; updates are security patches, not routine dependencies.
+ */
+export const SERVER_CHROMIUM_PACKAGE_VERSION = '158.0.1'
+export const SERVER_CHROMIUM_BINARY_VERSION = '158.0.8127.0'
+
+/**
+ * Explicit launch-arg allowlist (Paladin non-negotiable): only flags
+ * enumerated here may reach Chromium, so an upstream default change
+ * cannot silently weaken the audit. Anything @sparticuz/chromium
+ * adds in future is dropped until reviewed and added here.
+ *
+ * Sandbox acceptance, explicit: --no-sandbox and
+ * --disable-setuid-sandbox stay because Netlify Functions cannot be
+ * assumed to permit Chromium's sandbox (unproven on the platform;
+ * local launch without them works but proves nothing about Netlify).
+ * Compensations: current patched Chromium, this allowlist asserted
+ * in tests, SSRF route interception, and the binary version logged
+ * per audit. Revisit if the worker moves to a host with a real
+ * sandbox (e.g. the T14/VPS worker).
+ * --disable-site-isolation-trials kept for the 1024 MB ceiling
+ * (see above); revisit after memory proof on 158.
+ */
+const ALLOWED_CHROMIUM_ARGS = [
+  '--ash-no-nudges',
+  '--disable-domain-reliability',
+  '--disable-print-preview',
+  '--disk-cache-size=33554432',
+  '--no-default-browser-check',
+  '--no-pings',
+  '--font-render-hinting=none',
+  '--disable-features=AudioServiceOutOfProcess,IsolateOrigins,site-per-process',
+  '--enable-features=SharedArrayBuffer',
+  '--ignore-gpu-blocklist',
+  '--in-process-gpu',
+  '--disable-webgl',
+  '--disable-setuid-sandbox',
+  '--disable-site-isolation-trials',
+  "--headless='shell'",
+  '--no-sandbox',
+  '--no-zygote',
+] as const
+
+/**
  * Launch flags for the server Chromium: @sparticuz/chromium's defaults
  * minus REMOVED_CHROMIUM_ARGS, with the graphics stack switched off
  * (the audit needs no WebGL, and the software-GL fallback is
@@ -70,8 +119,10 @@ const REMOVED_CHROMIUM_ARGS = [
  */
 export function serverChromiumLaunchArgs(): string[] {
   chromium.setGraphicsMode = false
+  const allowed = new Set<string>(ALLOWED_CHROMIUM_ARGS)
   const args = chromium.args.filter(
-    arg => !REMOVED_CHROMIUM_ARGS.some(flag => arg === flag || arg.startsWith(`${flag}=`)),
+    arg => allowed.has(arg)
+      && !REMOVED_CHROMIUM_ARGS.some(flag => arg === flag || arg.startsWith(`${flag}=`)),
   )
   for (const flag of LOW_MEMORY_CHROMIUM_ARGS) {
     if (!args.includes(flag)) args.push(flag)
@@ -80,6 +131,7 @@ export function serverChromiumLaunchArgs(): string[] {
 }
 
 export interface ServerSiteAuditReport {
+  chromiumVersion: string
   run: AuditReport['run']
   requestedUrl: string
   finalUrl: string
@@ -117,7 +169,7 @@ export async function runSiteAudit(
     }),
   )
 
-  return new SiteAuditEngine(pageEngine).audit({
+  const report = await new SiteAuditEngine(pageEngine).audit({
     url,
     categories,
     timeoutMs: limits.timeoutMs,
@@ -125,4 +177,6 @@ export async function runSiteAudit(
     concurrency: limits.maxConcurrency,
     onProgress: options.onProgress,
   })
+  console.info(`[audit] chromium=${SERVER_CHROMIUM_BINARY_VERSION} package=@sparticuz/chromium@${SERVER_CHROMIUM_PACKAGE_VERSION}`)
+  return { ...report, chromiumVersion: SERVER_CHROMIUM_BINARY_VERSION }
 }
